@@ -1,58 +1,54 @@
 import React, { useState, useEffect } from 'react';
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInAnonymously, onAuthStateChanged } from 'firebase/auth';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
 import { 
   getFirestore, 
   collection, 
   onSnapshot, 
   doc, 
   setDoc, 
-  deleteDoc, 
-  query 
+  deleteDoc 
 } from 'firebase/firestore';
-import { 
-  Trophy, 
-  Calendar, 
-  Users, 
-  ShieldAlert, 
-  UserPlus, 
-  Swords, 
-  CheckCircle,
-  PlusCircle,
-  Clock,
-  Menu,
-  X,
-  Edit2,
-  Save,
-  Check,
-  XCircle,
-  Lock,
-  LogOut
-} from 'lucide-react';
+import * as Icons from 'lucide-react';
 
 // ==========================================================
-// 1. KONFIGURASI FIREBASE (GANTI DENGAN DATA MILIKMU)
+// 1. KONFIGURASI FIREBASE (SUDAH DIUPDATE DARI FOTO ANDA)
 // ==========================================================
-// Ambil data ini dari Tahap 1 Langkah 7 di panduan kamu.
-const firebaseConfig = {
-  apiKey: "AIzaSyDOCAbC123...",
-  authDomain: "mlbb-local-tourney.firebaseapp.com",
-  projectId: "mlbb-local-tourney",
-  storageBucket: "mlbb-local-tourney.firebasestorage.app",
-  messagingSenderId: "123456789",
-  appId: "1:123456789:web:abcdef"
-};
+const firebaseConfig = typeof __firebase_config !== 'undefined' 
+  ? JSON.parse(__firebase_config) 
+  : {
+      apiKey: "AIzaSyCxX-Jz2T3qPZ_R4R_r6n-F9p_D4f_S4I", 
+      authDomain: "mlbb-local-torney-4560b.firebaseapp.com",
+      projectId: "mlbb-local-torney-4560b",
+      storageBucket: "mlbb-local-torney-4560b.firebasestorage.app",
+      messagingSenderId: "610996881774",
+      appId: "1:610996881774:web:865509930f3a63ec50f38b"
+    };
 
-// Inisialisasi Firebase
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const APP_ID = "app-utama"; // ID unik untuk database kamu
+// Pengecekan apakah config sudah diisi (Sekarang sudah valid karena menggunakan data Anda)
+const isConfigValid = firebaseConfig.apiKey && firebaseConfig.apiKey !== "AIzaSyCxX-Jz2T3qPZ_R4R_r6n-F9p_D4f_S4I";
 
-// Fungsi pembantu untuk format bulan (Contoh: 2026-04)
+let app, auth, db;
+if (isConfigValid || typeof __firebase_config !== 'undefined') {
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+}
+
+// Sanitasi appId agar tidak merusak struktur path Firestore
+const rawAppId = typeof __app_id !== 'undefined' ? __app_id : 'mlbb-tourney-v1';
+const appId = String(rawAppId).split('/').join('_').split('.').join('_');
+
 const getCurrentMonth = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+};
+
+// Helper untuk render ikon secara aman
+const Icon = ({ name, size = 20, className = "" }) => {
+  const LucideIcon = Icons[name];
+  if (!LucideIcon || typeof LucideIcon !== 'function') return null;
+  return <LucideIcon size={size} className={className} />;
 };
 
 export default function App() {
@@ -63,84 +59,71 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [user, setUser] = useState(null);
 
-  // --- Sinkronisasi Data Real-time ---
   useEffect(() => {
-    // Login otomatis tanpa perlu input user/pass untuk publik
-    signInAnonymously(auth).catch(err => console.error("Firebase Auth Error:", err));
-    
-    const unsubscribeAuth = onAuthStateChanged(auth, (currUser) => {
-      setUser(currUser);
-    });
+    if (!isConfigValid && typeof __firebase_config === 'undefined') return;
 
-    return () => unsubscribeAuth();
+    const initAuth = async () => {
+      try {
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+      } catch (err) {
+        console.error("Auth Error:", err);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, (u) => setUser(u));
+    return () => unsubscribe();
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !db) return;
 
-    // Ambil data Tim dari Firestore
-    const teamsRef = collection(db, 'artifacts', APP_ID, 'public', 'data', 'teams');
-    const unsubTeams = onSnapshot(teamsRef, (snapshot) => {
-      setTeams(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+    const teamsRef = collection(db, 'artifacts', appId, 'public', 'data', 'teams');
+    const unsubT = onSnapshot(teamsRef, (s) => {
+      setTeams(s.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.error("Teams Sync Error:", err));
 
-    // Ambil data Pertandingan dari Firestore
-    const matchesRef = collection(db, 'artifacts', APP_ID, 'public', 'data', 'matches');
-    const unsubMatches = onSnapshot(matchesRef, (snapshot) => {
-      setMatches(snapshot.docs.map(d => ({ id: d.id, ...d.data() })));
+    const matchesRef = collection(db, 'artifacts', appId, 'public', 'data', 'matches');
+    const unsubM = onSnapshot(matchesRef, (s) => {
+      setMatches(s.docs.map(d => ({ id: d.id, ...d.data() })));
     }, (err) => console.error("Matches Sync Error:", err));
 
-    return () => {
-      unsubTeams();
-      unsubMatches();
-    };
+    return () => { unsubT(); unsubM(); };
   }, [user]);
 
-  // --- Fungsi Penulisan Data ---
-  const handleAddTeam = async (newTeam) => {
-    await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'teams', newTeam.id), newTeam);
-  };
+  if (!isConfigValid && typeof __firebase_config === 'undefined') {
+    return (
+      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-6 text-center">
+        <div className="bg-slate-900 p-8 rounded-3xl border border-amber-500/50 shadow-2xl max-w-md">
+          <Icon name="ShieldAlert" size={64} className="text-amber-500 mx-auto mb-4" />
+          <h1 className="text-2xl font-bold text-white mb-2">Konfigurasi Diperlukan</h1>
+          <p className="text-slate-400 text-sm mb-6 leading-relaxed">
+            Anda belum memasukkan <b>Firebase Config</b> di dalam kode <code>App.jsx</code>. Silakan ganti bagian <code>firebaseConfig</code> dengan data dari foto yang Anda temukan tadi.
+          </p>
+          <div className="bg-slate-950 p-4 rounded-xl text-left font-mono text-[10px] text-amber-200 border border-slate-800">
+            Pastikan data di App.jsx sudah sesuai dengan Firebase Console...
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-  const handleApproveTeam = async (teamId) => {
-    const team = teams.find(t => t.id === teamId);
-    if (team) await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'teams', teamId), { ...team, status: 'approved' });
-  };
-
-  const handleRejectTeam = async (teamId) => {
-    await deleteDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'teams', teamId));
-  };
-
-  const handleAddMatch = async (newMatch) => {
-    await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'matches', newMatch.id), newMatch);
-  };
-
-  const handleEditMatch = async (matchId, newDate, newTime) => {
-    const match = matches.find(m => m.id === matchId);
-    if (match) await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'matches', matchId), { ...match, date: newDate, time: newTime });
-  };
-
-  const handleSetWinner = async (matchId, winnerId) => {
-    const match = matches.find(m => m.id === matchId);
-    if (!match) return;
-
-    // Update status match jadi Selesai
-    await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'matches', matchId), { ...match, status: 'completed', winnerId });
-
-    // Update poin tim (Menang +3, Main +1)
-    const teamsToUpdate = [match.team1Id, match.team2Id];
-    for (const tId of teamsToUpdate) {
-      const team = teams.find(t => t.id === tId);
-      if (team) {
-        await setDoc(doc(db, 'artifacts', APP_ID, 'public', 'data', 'teams', tId), {
-          ...team,
-          points: (team.points || 0) + (tId === winnerId ? 3 : 0),
-          matchesPlayed: (team.matchesPlayed || 0) + 1
-        });
-      }
+  const saveToDb = async (coll, id, data) => {
+    if (!user) return;
+    try {
+      await setDoc(doc(db, 'artifacts', appId, 'public', 'data', coll, id), data);
+    } catch (e) {
+      console.error("Save Error:", e);
     }
   };
 
-  const getTeamName = (id) => teams.find(t => t.id === id)?.name || 'Unknown Team';
+  const getTeamName = (id) => {
+    const team = teams.find(t => t.id === id);
+    return team ? String(team.name) : 'Tim Tidak Dikenal';
+  };
 
   const navigate = (tab) => {
     setActiveTab(tab);
@@ -148,54 +131,67 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-200 selection:bg-amber-500 selection:text-black">
-      {/* Navbar */}
-      <nav className="bg-slate-900 border-b border-slate-800 sticky top-0 z-50 shadow-2xl">
+    <div className="min-h-screen bg-slate-950 text-slate-200 font-sans">
+      <nav className="bg-slate-900 border-b border-slate-800 sticky top-0 z-50">
         <div className="max-w-6xl mx-auto px-4 flex justify-between items-center h-16">
-          <div className="flex items-center gap-2 cursor-pointer group" onClick={() => navigate('jadwal')}>
-            <Swords className="text-amber-500 group-hover:rotate-12 transition-transform" size={28} />
-            <span className="text-xl font-black bg-clip-text text-transparent bg-gradient-to-r from-amber-400 to-orange-500">
-              MLBB LOKAL
-            </span>
+          <div className="flex items-center gap-2 cursor-pointer" onClick={() => navigate('jadwal')}>
+            <Icon name="Swords" className="text-amber-500" size={28} />
+            <span className="text-xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-amber-400 to-orange-500 uppercase tracking-tighter">MLBB LOKAL</span>
           </div>
-          
           <div className="hidden md:flex space-x-1">
-            <NavBtn label="Jadwal" active={activeTab === 'jadwal'} onClick={() => navigate('jadwal')} icon={<Calendar size={18}/>} />
-            <NavBtn label="Klasemen" active={activeTab === 'klasemen'} onClick={() => navigate('klasemen')} icon={<Trophy size={18}/>} />
-            <NavBtn label="Daftar" active={activeTab === 'daftar'} onClick={() => navigate('daftar')} icon={<UserPlus size={18}/>} />
-            <NavBtn label="Admin" active={activeTab === 'admin'} onClick={() => navigate('admin')} icon={<ShieldAlert size={18}/>} isSpecial />
+            <NavBtn label="Jadwal" active={activeTab === 'jadwal'} onClick={() => navigate('jadwal')} icon="Calendar" />
+            <NavBtn label="Klasemen" active={activeTab === 'klasemen'} onClick={() => navigate('klasemen')} icon="Trophy" />
+            <NavBtn label="Daftar" active={activeTab === 'daftar'} onClick={() => navigate('daftar')} icon="UserPlus" />
+            <NavBtn label="Admin" active={activeTab === 'admin'} onClick={() => navigate('admin')} icon="ShieldAlert" isSpecial />
           </div>
-
-          <button className="md:hidden p-2" onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}>
-            {isMobileMenuOpen ? <X size={28}/> : <Menu size={28}/>}
-          </button>
+          <div className="md:hidden">
+            <button onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)} className="p-2"><Icon name="Menu" size={28} /></button>
+          </div>
         </div>
+        {isMobileMenuOpen && (
+          <div className="md:hidden bg-slate-900 border-b border-slate-800 p-4 flex flex-col gap-2">
+             <button onClick={() => navigate('jadwal')} className="text-left p-3 flex items-center gap-3 bg-slate-800/50 rounded-xl"><Icon name="Calendar" size={18}/> Jadwal</button>
+             <button onClick={() => navigate('klasemen')} className="text-left p-3 flex items-center gap-3 bg-slate-800/50 rounded-xl"><Icon name="Trophy" size={18}/> Klasemen</button>
+             <button onClick={() => navigate('daftar')} className="text-left p-3 flex items-center gap-3 bg-slate-800/50 rounded-xl"><Icon name="UserPlus" size={18}/> Daftar</button>
+             <button onClick={() => navigate('admin')} className="text-left p-3 flex items-center gap-3 font-bold text-amber-500 bg-amber-500/10 rounded-xl"><Icon name="ShieldAlert" size={18}/> Admin</button>
+          </div>
+        )}
       </nav>
 
-      {/* Main Content */}
-      <main className="max-w-6xl mx-auto px-4 py-8">
+      <main className="max-w-4xl mx-auto px-4 py-8">
         {!user ? (
-          <div className="flex flex-col items-center justify-center py-24 animate-pulse">
-            <div className="w-12 h-12 border-4 border-amber-500 border-t-transparent rounded-full animate-spin mb-4"></div>
-            <p className="text-slate-500 font-medium">Menyambungkan ke database...</p>
+          <div className="text-center py-20 flex flex-col items-center gap-4">
+            <div className="animate-spin rounded-full h-10 w-10 border-t-2 border-amber-500"></div>
+            <p className="text-slate-500 font-bold">Menghubungkan ke Database...</p>
           </div>
         ) : (
-          <div className="transition-all duration-300">
-            {activeTab === 'jadwal' && <Jadwal matches={matches} getTeamName={getTeamName} />}
-            {activeTab === 'klasemen' && <Klasemen teams={teams} />}
-            {activeTab === 'daftar' && <Daftar onAdd={handleAddTeam} />}
-            {activeTab === 'admin' && !isAdmin && <LoginAdmin onLogin={() => setIsAdmin(true)} />}
+          <div className="animate-in fade-in duration-700">
+            {activeTab === 'jadwal' && <JadwalView matches={matches} getTeamName={getTeamName} />}
+            {activeTab === 'klasemen' && <KlasemenView teams={teams} />}
+            {activeTab === 'daftar' && <DaftarView onAdd={(t) => saveToDb('teams', t.id, t)} />}
+            {activeTab === 'admin' && !isAdmin && <AdminLogin onLogin={() => setIsAdmin(true)} />}
             {activeTab === 'admin' && isAdmin && (
               <AdminPanel 
-                teams={teams} 
-                matches={matches}
-                onApprove={handleApproveTeam}
-                onReject={handleRejectTeam}
-                onAddMatch={handleAddMatch}
-                onEditMatch={handleEditMatch}
-                onSetWinner={handleSetWinner}
-                getTeamName={getTeamName}
+                teams={teams} matches={matches} 
+                onApprove={(id) => { const t = teams.find(x => x.id === id); if(t) saveToDb('teams', id, {...t, status:'approved'}); }}
+                onReject={(id) => deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', 'teams', id))}
+                onAddMatch={(m) => saveToDb('matches', m.id, m)}
+                onSetWinner={async (mId, wId) => {
+                  const m = matches.find(x => x.id === mId);
+                  if(!m) return;
+                  await saveToDb('matches', mId, {...m, status:'completed', winnerId: wId});
+                  const teamIds = [m.team1Id, m.team2Id];
+                  for (const id of teamIds) {
+                    const t = teams.find(x => x.id === id);
+                    if (t) await saveToDb('teams', id, {
+                      ...t, 
+                      points: Number(t.points||0) + (id===wId?3:0), 
+                      matchesPlayed: Number(t.matchesPlayed||0)+1
+                    });
+                  }
+                }}
                 onLogout={() => setIsAdmin(false)}
+                getTeamName={getTeamName}
               />
             )}
           </div>
@@ -205,231 +201,208 @@ export default function App() {
   );
 }
 
-// --- Komponen Antarmuka ---
-
 function NavBtn({ label, active, onClick, icon, isSpecial }) {
   return (
     <button onClick={onClick} className={`flex items-center gap-2 px-4 py-2 rounded-lg font-bold text-sm transition-all ${active ? (isSpecial ? 'bg-amber-600 text-white' : 'bg-blue-600 text-white') : 'text-slate-400 hover:bg-slate-800'}`}>
-      {icon} {label}
+      <Icon name={icon} size={18} /> {String(label)}
     </button>
   );
 }
 
-function Jadwal({ matches, getTeamName }) {
+function JadwalView({ matches, getTeamName }) {
   const list = matches.filter(m => m.status === 'upcoming').sort((a,b) => new Date(`${a.date} ${a.time}`) - new Date(`${b.date} ${b.time}`));
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <h2 className="text-3xl font-black mb-8 flex items-center gap-3"><Calendar className="text-blue-500" size={32}/> JADWAL TANDING</h2>
-      <div className="grid gap-4 sm:grid-cols-2">
-        {list.map(m => (
-          <div key={m.id} className="bg-slate-900 border border-slate-800 p-6 rounded-2xl hover:border-blue-500/50 transition-all shadow-xl group">
-            <div className="flex justify-between items-center text-xs font-black text-slate-500 mb-6 border-b border-slate-800 pb-3 uppercase tracking-tighter">
-              <span className="bg-slate-800 px-3 py-1 rounded-full text-blue-400">{m.date}</span>
-              <span className="bg-slate-800 px-3 py-1 rounded-full text-amber-500">{m.time} WITA</span>
-            </div>
-            <div className="flex justify-between items-center gap-4">
-              <div className="flex-1 text-center font-black text-xl text-white group-hover:scale-105 transition-transform">{getTeamName(m.team1Id)}</div>
-              <div className="text-slate-700 italic font-black text-2xl">VS</div>
-              <div className="flex-1 text-center font-black text-xl text-white group-hover:scale-105 transition-transform">{getTeamName(m.team2Id)}</div>
-            </div>
+    <div className="space-y-4">
+      <h2 className="text-2xl font-bold border-l-4 border-blue-500 pl-3 uppercase tracking-tighter flex items-center gap-2">
+        <Icon name="Calendar" className="text-blue-500" /> JADWAL PERTANDINGAN
+      </h2>
+      {list.map(m => (
+        <div key={m.id} className="bg-slate-900 p-6 rounded-xl border border-slate-800 shadow-xl border-l-4 border-l-blue-600 text-white">
+          <div className="flex justify-between text-[10px] text-slate-500 mb-4 border-b border-slate-800 pb-2 font-black uppercase tracking-widest">
+            <span>{String(m.date)}</span><span>{String(m.time)} WITA</span>
           </div>
-        ))}
-        {list.length === 0 && <div className="col-span-full py-20 text-center bg-slate-900/40 rounded-3xl border-2 border-dashed border-slate-800 text-slate-600 font-bold italic">Belum ada pertandingan hari ini.</div>}
-      </div>
+          <div className="flex justify-between items-center text-center">
+            <div className="flex-1 font-bold text-lg">{getTeamName(m.team1Id)}</div>
+            <div className="px-4 text-slate-700 italic font-black text-2xl">VS</div>
+            <div className="flex-1 font-bold text-lg">{getTeamName(m.team2Id)}</div>
+          </div>
+        </div>
+      ))}
+      {list.length === 0 && <div className="text-center py-20 bg-slate-900/50 rounded-2xl border border-dashed border-slate-800 text-slate-600 italic font-bold">Belum ada pertandingan terjadwal.</div>}
     </div>
   );
 }
 
-function Klasemen({ teams }) {
-  const [viewMonth, setViewMonth] = useState(getCurrentMonth());
-  const list = teams.filter(t => t.status === 'approved' && t.month === viewMonth).sort((a,b) => b.points - a.points);
+function KlasemenView({ teams }) {
+  const [m, setM] = useState(getCurrentMonth());
+  const list = teams.filter(t => t.status === 'approved' && t.month === m).sort((a,b) => b.points - a.points);
   const months = [...new Set(teams.filter(t => t.status === 'approved').map(t => t.month)), getCurrentMonth()].sort().reverse();
 
   return (
-    <div className="animate-in fade-in duration-500">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-8 gap-4">
-        <h2 className="text-3xl font-black flex items-center gap-3"><Trophy className="text-amber-500" size={32}/> KLASEMEN</h2>
-        <select value={viewMonth} onChange={e => setViewMonth(e.target.value)} className="bg-slate-800 border border-slate-700 rounded-xl px-4 py-2 font-bold outline-none cursor-pointer">
-          {months.map(m => <option key={m} value={m}>{m}</option>)}
+    <div className="space-y-4">
+      <div className="flex justify-between items-center">
+        <h2 className="text-2xl font-bold border-l-4 border-amber-500 pl-3 uppercase tracking-tighter flex items-center gap-2">
+          <Icon name="Trophy" className="text-amber-500" /> LEADERBOARD
+        </h2>
+        <select value={m} onChange={e => setM(e.target.value)} className="bg-slate-800 p-2 rounded-lg text-sm outline-none border border-slate-700 cursor-pointer text-white">
+          {months.map(mo => <option key={String(mo)} value={String(mo)}>{String(mo)}</option>)}
         </select>
       </div>
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl">
-        <table className="w-full text-left border-collapse">
-          <thead>
-            <tr className="bg-slate-800/50 text-slate-500 text-[10px] uppercase font-black tracking-widest">
-              <th className="p-5 w-16 text-center">Pos</th>
-              <th className="p-5">Team Name</th>
-              <th className="p-5 text-center">Match</th>
-              <th className="p-5 text-center text-amber-500">Points</th>
-            </tr>
+      <div className="bg-slate-900 rounded-2xl overflow-hidden border border-slate-800 shadow-2xl overflow-x-auto text-white">
+        <table className="w-full text-left">
+          <thead className="bg-slate-800/50 text-slate-500 text-[10px] uppercase tracking-widest font-black">
+            <tr><th className="p-4 text-center">Pos</th><th className="p-4">Tim</th><th className="p-4 text-center">Main</th><th className="p-4 text-center text-amber-500">Pts</th></tr>
           </thead>
           <tbody className="divide-y divide-slate-800/50">
             {list.map((t, i) => (
-              <tr key={t.id} className="hover:bg-slate-800/20 transition-colors group">
-                <td className="p-5 text-center font-black text-slate-400">{i+1}</td>
-                <td className="p-5">
-                  <div className="font-black text-white text-lg group-hover:text-amber-400 transition-colors">{t.name}</div>
-                  <div className="text-[10px] text-slate-600 font-bold uppercase">Captain: {t.captain}</div>
+              <tr key={t.id} className="hover:bg-slate-800/20 transition-colors">
+                <td className="p-4 text-center font-bold text-slate-500">{i+1}</td>
+                <td className="p-4">
+                  <div className="font-bold text-white text-lg">{String(t.name)}</div>
+                  <div className="text-[10px] text-slate-600 uppercase font-bold">{String(t.captain)}</div>
                 </td>
-                <td className="p-5 text-center font-bold text-slate-400">{t.matchesPlayed || 0}</td>
-                <td className="p-5 text-center font-black text-amber-500 text-2xl">{t.points}</td>
+                <td className="p-4 text-center font-bold text-slate-400">{t.matchesPlayed || 0}</td>
+                <td className="p-4 text-center font-black text-amber-500 text-2xl">{t.points || 0}</td>
               </tr>
             ))}
           </tbody>
         </table>
-        {list.length === 0 && <div className="py-20 text-center text-slate-700 font-bold italic">Data bulan ini masih kosong.</div>}
+        {list.length === 0 && <p className="p-20 text-center text-slate-700 font-bold italic">Belum ada data untuk periode ini.</p>}
       </div>
     </div>
   );
 }
 
-function Daftar({ onAdd }) {
-  const [f, setF] = useState({ name: '', captain: '', wa: '' });
-  const [done, setDone] = useState(false);
-
+function DaftarView({ onAdd }) {
+  const [f, setF] = useState({ name: '', cap: '', wa: '' });
+  const [ok, setOk] = useState(false);
   const send = (e) => {
     e.preventDefault();
-    onAdd({ id: 't'+Date.now(), ...f, points: 0, matchesPlayed: 0, status: 'pending', month: getCurrentMonth() });
-    setDone(true);
-    setF({ name: '', captain: '', wa: '' });
+    onAdd({ 
+      id: 't'+Date.now(), 
+      name: f.name, 
+      captain: f.cap, 
+      contact: f.wa, 
+      points: 0, 
+      matchesPlayed: 0, 
+      status: 'pending', 
+      month: getCurrentMonth() 
+    });
+    setOk(true);
   };
-
-  if (done) return (
-    <div className="max-w-md mx-auto text-center py-16 bg-slate-900 border border-amber-500/30 rounded-3xl p-8 shadow-2xl">
-      <div className="bg-amber-500/10 w-20 h-20 rounded-full flex items-center justify-center mx-auto mb-6"><Clock size={40} className="text-amber-500 animate-pulse"/></div>
-      <h3 className="text-2xl font-black mb-4">Verifikasi Pembayaran</h3>
-      <p className="text-slate-400 text-sm mb-8 leading-relaxed">Pendaftaran diterima! Silakan transfer <b>Rp 50.000</b> ke rekening <b>BCA 1234-567-890 a.n Admin MLBB</b>. Tim Anda akan muncul di klasemen setelah admin memverifikasi bukti transfer.</p>
-      <button onClick={() => setDone(false)} className="bg-slate-800 hover:bg-slate-700 px-6 py-2 rounded-full text-xs font-bold transition-all">Daftar tim lainnya?</button>
+  if (ok) return (
+    <div className="max-w-md mx-auto text-center py-16 bg-slate-900 rounded-3xl border border-amber-500/30 p-8 shadow-2xl">
+      <div className="w-20 h-20 bg-amber-500/10 rounded-full flex items-center justify-center mx-auto mb-6"><Icon name="Clock" size={40} className="text-amber-500 animate-pulse"/></div>
+      <h3 className="text-2xl font-black mb-3 text-white">Menunggu Verifikasi</h3>
+      <p className="text-sm text-slate-400 leading-relaxed">Pendaftaran diterima! Silakan transfer biaya pendaftaran <b>Rp 50.000</b> ke rekening <b>BCA 1234-567-890 a.n Admin MLBB</b>. Tim Anda akan muncul setelah admin memverifikasi bukti transfer.</p>
+      <button onClick={() => setOk(false)} className="mt-8 text-blue-400 font-bold text-xs uppercase hover:underline">Daftar tim lainnya?</button>
     </div>
   );
-
   return (
-    <div className="max-w-md mx-auto bg-slate-900 border border-slate-800 p-8 rounded-3xl shadow-2xl">
-      <h2 className="text-2xl font-black mb-6 flex items-center gap-2"><UserPlus className="text-green-500" /> PENDAFTARAN TIM</h2>
-      <form onSubmit={send} className="space-y-6">
-        <div><label className="text-[10px] font-black text-slate-500 uppercase mb-2 block">Nama Tim</label><input type="text" required value={f.name} onChange={e => setF({...f, name: e.target.value})} className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl focus:border-blue-500 outline-none transition-all" placeholder="E.g. INDO PRIDE" /></div>
-        <div><label className="text-[10px] font-black text-slate-500 uppercase mb-2 block">Username Kapten</label><input type="text" required value={f.captain} onChange={e => setF({...f, captain: e.target.value})} className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl focus:border-blue-500 outline-none transition-all" placeholder="ID Game" /></div>
-        <div><label className="text-[10px] font-black text-slate-500 uppercase mb-2 block">No. WhatsApp</label><input type="tel" required value={f.wa} onChange={e => setF({...f, wa: e.target.value})} className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl focus:border-blue-500 outline-none transition-all" placeholder="08..." /></div>
-        <button className="w-full bg-blue-600 hover:bg-blue-500 p-5 rounded-2xl font-black shadow-lg shadow-blue-900/20 transition-all active:scale-95">REGISTER NOW</button>
-      </form>
-    </div>
+    <form onSubmit={send} className="max-w-md mx-auto bg-slate-900 p-8 rounded-3xl border border-slate-800 space-y-6 shadow-2xl">
+      <h2 className="text-2xl font-black mb-2 flex items-center gap-2 uppercase tracking-tight text-blue-500">
+        <Icon name="UserPlus" size={28}/> PENDAFTARAN
+      </h2>
+      <div className="space-y-4">
+        <div>
+          <label className="text-[10px] font-black text-slate-500 uppercase mb-1 block tracking-widest">Nama Tim</label>
+          <input type="text" required placeholder="E.g. INDO PRIDE" value={f.name} onChange={e => setF({...f, name: e.target.value})} className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl outline-none focus:border-blue-500 transition-all text-white" />
+        </div>
+        <div>
+          <label className="text-[10px] font-black text-slate-500 uppercase mb-1 block tracking-widest">ID Captain</label>
+          <input type="text" required placeholder="Username MLBB" value={f.cap} onChange={e => setF({...f, cap: e.target.value})} className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl outline-none focus:border-blue-500 transition-all text-white" />
+        </div>
+        <div>
+          <label className="text-[10px] font-black text-slate-500 uppercase mb-1 block tracking-widest">WhatsApp</label>
+          <input type="tel" required placeholder="08..." value={f.wa} onChange={e => setF({...f, wa: e.target.value})} className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl outline-none focus:border-blue-500 transition-all text-white" />
+        </div>
+      </div>
+      <button type="submit" className="w-full bg-blue-600 p-5 rounded-2xl font-black shadow-lg shadow-blue-900/20 active:scale-95 transition-all text-white uppercase tracking-tighter text-lg">REGISTER & PAY</button>
+    </form>
   );
 }
 
-function LoginAdmin({ onLogin }) {
+function AdminLogin({ onLogin }) {
   const [p, setP] = useState('');
-  const [timer, setTimer] = useState(0);
-
-  useEffect(() => { if(timer > 0) setTimeout(() => setTimer(timer-1), 1000); }, [timer]);
-
-  const authMe = (e) => {
-    e.preventDefault();
-    if (p === 'admin123') onLogin();
-    else { setTimer(60); setP(''); }
-  };
-
   return (
-    <div className="max-w-xs mx-auto mt-20 bg-slate-900 p-8 rounded-3xl border border-slate-800 text-center shadow-2xl">
-      <div className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-6 ${timer > 0 ? 'bg-red-500/10' : 'bg-amber-500/10'}`}>
-        <Lock className={timer > 0 ? 'text-red-500' : 'text-amber-500'} size={32}/>
-      </div>
-      <h2 className="text-xl font-black mb-2 tracking-tighter">ADMIN ACCESS</h2>
-      <p className="text-[10px] text-slate-600 font-bold mb-8 uppercase tracking-widest">Authorized Personnel Only</p>
-      <form onSubmit={authMe} className="space-y-4">
-        <input type="password" disabled={timer > 0} value={p} onChange={e => setP(e.target.value)} placeholder="Password" className="w-full bg-slate-950 border border-slate-800 p-4 rounded-xl text-center focus:border-amber-500 outline-none" />
-        <button disabled={timer > 0} className="w-full bg-amber-600 hover:bg-amber-500 disabled:bg-slate-800 p-4 rounded-xl font-black transition-all">
-          {timer > 0 ? `Locked (${timer}s)` : 'UNSEAL PANEL'}
-        </button>
-      </form>
+    <div className="max-w-xs mx-auto mt-10 text-center bg-slate-900 p-10 rounded-[2.5rem] border border-slate-800 shadow-2xl">
+      <div className="w-16 h-16 bg-amber-500/10 rounded-full flex items-center justify-center mx-auto mb-6"><Icon name="Lock" className="text-amber-500" size={32} /></div>
+      <h2 className="text-xl font-black mb-1 uppercase tracking-tighter text-white">Admin Access</h2>
+      <p className="text-[10px] text-slate-600 font-bold mb-8 uppercase tracking-widest">Authorized Only</p>
+      <input type="password" value={p} onChange={e => setP(e.target.value)} placeholder="Password" title="Admin Password" className="w-full bg-slate-950 border border-slate-800 p-4 rounded-2xl text-center outline-none focus:border-amber-500 mb-6 transition-all text-white" />
+      <button onClick={() => p === 'admin123' ? onLogin() : alert('Password Salah!')} className="w-full bg-amber-600 p-4 rounded-2xl font-black transition-all text-white hover:bg-amber-500 active:scale-95 uppercase tracking-widest">UNSEAL PANEL</button>
     </div>
   );
 }
 
-function AdminPanel({ teams, matches, onApprove, onReject, onAddMatch, onEditMatch, onSetWinner, getTeamName, onLogout }) {
-  const [cur, setCur] = useState('verif');
-  const [matchForm, setMatchForm] = useState({ t1: '', t2: '', d: '', t: '' });
-  const [editId, setEditId] = useState(null);
-
-  const pending = teams.filter(t => t.status === 'pending');
-  const approved = teams.filter(t => t.status === 'approved' && t.month === getCurrentMonth());
-  const upcoming = matches.filter(m => m.status === 'upcoming');
+function AdminPanel({ teams, matches, onApprove, onReject, onAddMatch, onSetWinner, getTeamName, onLogout }) {
+  const [t, setT] = useState('v');
+  const [m, setM] = useState({t1:'', t2:'', d:'', t:''});
+  const pending = teams.filter(x => x.status === 'pending');
+  const apprv = teams.filter(x => x.status === 'approved' && x.month === getCurrentMonth());
+  const upcm = matches.filter(x => x.status === 'upcoming');
 
   return (
-    <div className="space-y-8 animate-in fade-in duration-500">
-      <div className="flex flex-wrap gap-2 items-center border-b border-slate-800 pb-6">
-        <TabBtn label={`Verif (${pending.length})`} active={cur === 'verif'} onClick={() => setCur('verif')} />
-        <TabBtn label="Buat Jadwal" active={cur === 'buat'} onClick={() => setCur('buat')} />
-        <TabBtn label="Input Hasil" active={cur === 'hasil'} onClick={() => setCur('hasil')} />
-        <button onClick={onLogout} className="ml-auto flex items-center gap-2 bg-red-900/20 text-red-500 px-4 py-2 rounded-xl text-xs font-black hover:bg-red-600 hover:text-white transition-all"><LogOut size={16}/> LOGOUT</button>
+    <div className="space-y-6">
+      <div className="flex gap-2 overflow-x-auto pb-4 border-b border-slate-800 items-center">
+        <button onClick={() => setT('v')} className={`px-5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all uppercase tracking-widest ${t === 'v' ? 'bg-amber-600 text-white shadow-lg shadow-amber-900/20' : 'bg-slate-900 text-slate-500'}`}>Verif ({pending.length})</button>
+        <button onClick={() => setT('b')} className={`px-5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all uppercase tracking-widest ${t === 'b' ? 'bg-amber-600 text-white shadow-lg shadow-amber-900/20' : 'bg-slate-900 text-slate-500'}`}>Matchmake</button>
+        <button onClick={() => setT('h')} className={`px-5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all uppercase tracking-widest ${t === 'h' ? 'bg-amber-600 text-white shadow-lg shadow-amber-900/20' : 'bg-slate-900 text-slate-500'}`}>Input Skor</button>
+        <button onClick={onLogout} className="px-4 py-2 bg-red-900/20 text-red-500 rounded-xl text-[10px] font-black ml-auto flex items-center gap-2 hover:bg-red-600 hover:text-white transition-all uppercase text-white"><Icon name="LogOut" size={14}/> LOGOUT</button>
       </div>
 
-      {cur === 'verif' && (
-        <div className="grid gap-4">
-          {pending.map(t => (
-            <div key={t.id} className="bg-slate-900 border border-slate-800 p-5 rounded-2xl flex justify-between items-center shadow-lg">
-              <div><h4 className="text-lg font-black text-white">{t.name}</h4><p className="text-xs text-slate-500 font-bold uppercase">{t.captain} • {t.wa}</p></div>
+      {t === 'v' && (
+        <div className="grid gap-3">
+          {pending.map(x => (
+            <div key={x.id} className="bg-slate-900 p-5 rounded-2xl flex justify-between items-center border border-slate-800 shadow-lg border-l-4 border-l-amber-500 text-white">
+              <div><h4 className="font-black text-white text-lg">{String(x.name)}</h4><p className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">{String(x.captain)} • {String(x.contact)}</p></div>
               <div className="flex gap-2">
-                <button onClick={() => onApprove(t.id)} className="p-3 bg-green-600 hover:bg-green-500 rounded-xl transition-all shadow-lg shadow-green-900/20"><Check size={20}/></button>
-                <button onClick={() => { if(window.confirm('Hapus pendaftaran?')) onReject(t.id); }} className="p-3 bg-red-600 hover:bg-red-500 rounded-xl transition-all shadow-lg shadow-red-900/20"><X size={20}/></button>
+                <button onClick={() => onApprove(x.id)} className="p-3 bg-green-600 hover:bg-green-500 rounded-xl text-white transition-all shadow-lg shadow-green-900/20"><Icon name="Check" size={20}/></button>
+                <button onClick={() => { if(window.confirm('Yakin menolak tim ini?')) onReject(x.id); }} className="p-3 bg-red-600 hover:bg-red-500 rounded-xl text-white transition-all shadow-lg shadow-red-900/20"><Icon name="X" size={20}/></button>
               </div>
             </div>
           ))}
-          {pending.length === 0 && <div className="text-center py-20 text-slate-700 italic font-bold">Tidak ada pendaftaran baru.</div>}
+          {pending.length === 0 && <div className="text-center py-20 text-slate-700 italic font-bold">Antrean verifikasi kosong.</div>}
         </div>
       )}
 
-      {cur === 'buat' && (
-        <div className="max-w-md mx-auto bg-slate-900 border border-slate-800 p-8 rounded-3xl shadow-2xl">
-          <h3 className="text-center font-black text-amber-500 mb-8 uppercase tracking-widest">Matchmaking Admin</h3>
+      {t === 'b' && (
+        <div className="bg-slate-900 p-8 rounded-3xl border border-slate-800 max-w-sm mx-auto space-y-4 shadow-2xl text-white">
+          <h3 className="text-center font-black text-amber-500 uppercase tracking-widest text-xs mb-4">Atur Pertandingan Baru</h3>
           <div className="space-y-4">
-            <select className="w-full bg-slate-950 p-4 rounded-xl border border-slate-800" onChange={e => setMatchForm({...matchForm, t1: e.target.value})}><option value="">Pilih Tim 1</option>{approved.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-            <select className="w-full bg-slate-950 p-4 rounded-xl border border-slate-800" onChange={e => setMatchForm({...matchForm, t2: e.target.value})}><option value="">Pilih Tim 2</option>{approved.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
-            <div className="grid grid-cols-2 gap-4">
-              <input type="date" className="bg-slate-950 p-4 rounded-xl border border-slate-800" onChange={e => setMatchForm({...matchForm, d: e.target.value})} />
-              <input type="time" className="bg-slate-950 p-4 rounded-xl border border-slate-800" onChange={e => setMatchForm({...matchForm, t: e.target.value})} />
+            <select className="w-full bg-slate-950 p-4 rounded-xl border border-slate-800 text-white outline-none focus:border-blue-500" title="Tim 1" onChange={e => setM({...m, t1: e.target.value})}><option value="">Pilih Tim 1</option>{apprv.map(x => <option key={x.id} value={x.id}>{String(x.name)}</option>)}</select>
+            <select className="w-full bg-slate-950 p-4 rounded-xl border border-slate-800 text-white outline-none focus:border-blue-500" title="Tim 2" onChange={e => setM({...m, t2: e.target.value})}><option value="">Pilih Tim 2</option>{apprv.map(x => <option key={x.id} value={x.id}>{String(x.name)}</option>)}</select>
+            <div className="flex gap-2 text-white">
+              <input type="date" title="Match Date" className="bg-slate-950 p-4 rounded-xl flex-1 text-xs border border-slate-800 text-white outline-none focus:border-blue-500" onChange={e => setM({...m, d: e.target.value})} />
+              <input type="time" title="Match Time" className="bg-slate-950 p-4 rounded-xl flex-1 text-xs border border-slate-800 text-white outline-none focus:border-blue-500" onChange={e => setM({...m, t: e.target.value})} />
             </div>
-            <button onClick={() => { if(!matchForm.t1 || !matchForm.t2 || !matchForm.d) return alert('Lengkapi data!'); onAddMatch({id: 'm'+Date.now(), team1Id: matchForm.t1, team2Id: matchForm.t2, date: matchForm.d, time: matchForm.t, status: 'upcoming'}); alert('Jadwal dibuat!'); }} className="w-full bg-amber-600 p-5 rounded-2xl font-black mt-4 hover:bg-amber-500 transition-all shadow-lg shadow-amber-900/20">PUBLISH SCHEDULE</button>
+            <button onClick={() => { if(!m.t1||!m.t2||!m.d) return alert('Lengkapi data jadwal!'); onAddMatch({id:'m'+Date.now(), team1Id:m.t1, team2Id:m.t2, date:m.d, time:m.t, status:'upcoming'}); alert('Jadwal berhasil terbit!'); }} className="w-full bg-blue-600 p-4 rounded-2xl font-black uppercase tracking-widest text-sm text-white shadow-lg shadow-blue-900/20 hover:bg-blue-500 transition-all mt-4">Publish Match</button>
           </div>
         </div>
       )}
 
-      {cur === 'hasil' && (
-        <div className="grid gap-4">
-          {upcoming.map(m => (
-            <div key={m.id} className="bg-slate-900 p-6 rounded-3xl border border-slate-800 shadow-xl">
-               {editId?.id === m.id ? (
-                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-6 bg-slate-950 p-4 rounded-2xl border border-blue-500/30">
-                    <input type="date" value={editId.date} onChange={e => setEditId({...editId, date: e.target.value})} className="bg-slate-900 border border-slate-700 p-3 rounded-xl text-sm outline-none"/>
-                    <input type="time" value={editId.time} onChange={e => setEditId({...editId, time: e.target.value})} className="bg-slate-900 border border-slate-700 p-3 rounded-xl text-sm outline-none"/>
-                    <div className="flex gap-2"><button onClick={() => { onEditMatch(m.id, editId.date, editId.time); setEditId(null); }} className="flex-1 bg-blue-600 rounded-xl flex items-center justify-center"><Save size={20}/></button><button onClick={() => setEditId(null)} className="flex-1 bg-slate-800 rounded-xl font-bold text-xs uppercase">Batal</button></div>
-                 </div>
-               ) : (
-                 <div className="flex justify-between items-center mb-6">
-                    <div className="text-[10px] font-black text-slate-500 bg-slate-950 px-4 py-2 rounded-full border border-slate-800 flex items-center gap-2 uppercase tracking-widest">{m.date} • {m.time} WITA <Edit2 size={12} className="cursor-pointer text-blue-500 hover:text-white transition-colors" onClick={() => setEditId(m)}/></div>
-                 </div>
-               )}
+      {t === 'h' && (
+        <div className="grid gap-4 text-white">
+          {upcm.map(x => (
+            <div key={x.id} className="bg-slate-900 p-6 rounded-3xl border border-slate-800 space-y-6 shadow-xl">
+               <div className="flex justify-between items-center">
+                 <div className="text-[10px] font-black text-slate-500 bg-slate-950 px-4 py-2 rounded-full border border-slate-800 inline-block uppercase tracking-widest">{String(x.date)} • {String(x.time)} WITA</div>
+                 <div className="text-[10px] font-mono text-slate-700">ID: {String(x.id)}</div>
+               </div>
                <div className="flex flex-col sm:flex-row items-center gap-4">
-                  <button onClick={() => { if(window.confirm(`${getTeamName(m.team1Id)} Menang?`)) onSetWinner(m.id, m.team1Id); }} className="w-full bg-slate-950 border border-slate-800 p-6 rounded-2xl hover:border-green-500 transition-all font-black text-xl group">
-                    <span className="text-[10px] text-slate-500 block font-bold mb-2 uppercase group-hover:text-green-500 transition-colors">SET WINNER:</span>{getTeamName(m.team1Id)}
+                  <button onClick={() => { if(window.confirm(`Set ${getTeamName(x.team1Id)} sebagai pemenang?`)) onSetWinner(x.id, x.team1Id); }} className="w-full bg-slate-950 border border-slate-800 p-5 rounded-2xl hover:border-green-500 hover:bg-green-500/5 transition-all text-xs font-black text-white uppercase group">
+                    <span className="text-[10px] text-slate-600 block mb-1 group-hover:text-green-500 transition-colors tracking-tighter">Menangkan:</span>{getTeamName(x.team1Id)}
                   </button>
-                  <span className="text-slate-800 font-black italic text-2xl">VS</span>
-                  <button onClick={() => { if(window.confirm(`${getTeamName(m.team2Id)} Menang?`)) onSetWinner(m.id, m.team2Id); }} className="w-full bg-slate-950 border border-slate-800 p-6 rounded-2xl hover:border-green-500 transition-all font-black text-xl group">
-                    <span className="text-[10px] text-slate-500 block font-bold mb-2 uppercase group-hover:text-green-500 transition-colors">SET WINNER:</span>{getTeamName(m.team2Id)}
+                  <div className="font-black italic text-slate-800 text-xl px-2">VS</div>
+                  <button onClick={() => { if(window.confirm(`Set ${getTeamName(x.team2Id)} sebagai pemenang?`)) onSetWinner(x.id, x.team2Id); }} className="w-full bg-slate-950 border border-slate-800 p-5 rounded-2xl hover:border-green-500 hover:bg-green-500/5 transition-all text-xs font-black text-white uppercase group">
+                    <span className="text-[10px] text-slate-600 block mb-1 group-hover:text-green-500 transition-colors tracking-tighter">Menangkan:</span>{getTeamName(x.team2Id)}
                   </button>
                </div>
             </div>
           ))}
-          {upcoming.length === 0 && <div className="text-center py-20 text-slate-700 font-bold italic">Semua pertandingan sudah selesai.</div>}
+          {upcm.length === 0 && <div className="text-center py-20 text-slate-700 italic font-bold">Semua pertandingan sudah selesai.</div>}
         </div>
       )}
     </div>
-  );
-}
-
-function TabBtn({ label, active, onClick }) {
-  return (
-    <button onClick={onClick} className={`px-5 py-2 rounded-xl text-xs font-black uppercase tracking-widest transition-all ${active ? 'bg-amber-600 text-white shadow-lg shadow-amber-900/30' : 'bg-slate-900 text-slate-500 hover:text-slate-300'}`}>
-      {label}
-    </button>
   );
 }
